@@ -38,6 +38,12 @@
 #     dr_policy_name        default: <last path component>_replication
 #     dr_schedule           OneFS format, e.g. "every 4 hours"; empty = manual
 #     dr_rpo_alert_minutes  positive integer
+#     dr_target_host        SyncIQ address of the DR cluster (replication
+#                           SmartConnect name / pool IP); default: its API host
+#     dr_target_certificate DR cluster's certificate name in the primary's
+#                           SyncIQ peer store - needed with encryption
+#     dr_network_pool       SyncIQ source pool / subnet on the primary
+#     dr_network_subnet     (e.g. Repl-Pool / Data_Subnet)
 #   After creating the share, runs setup_share_replication.yml with these
 #   values (SyncIQ policy + mirrored export/share/quota on dr_site).
 #
@@ -278,6 +284,10 @@
     policy_name: "{{ dr_policy_name | default('') }}"
     schedule: "{{ dr_schedule | default('') }}"
     rpo_alert_minutes: "{{ dr_rpo_alert_minutes | default('') }}"
+    target_host: "{{ dr_target_host | default('') }}"
+    target_certificate: "{{ dr_target_certificate | default('') }}"
+    network_pool: "{{ dr_network_pool | default('') }}"
+    network_subnet: "{{ dr_network_subnet | default('') }}"
   when:
     - hostvars['localhost']['_dr_site'] | default('') | length > 0
     - not (hostvars['localhost']['_dry_run'] | default(true) | bool)

@@ -25,8 +25,14 @@
 #     so it comes from the optional per-site synciq_password (AWX
 #     credential field "SyncIQ Target Password", or sites.yml).
 #   - if the target requires encrypted SyncIQ (isi sync settings view ->
-#     Encryption Required), SyncIQ certificates are needed - not handled
-#     here yet.
+#     Encryption Required), the policy needs the TARGET cluster's
+#     certificate: pass target_certificate = its name in the SOURCE
+#     cluster's peer store (isi sync certificates peer list). Without it
+#     the first sync fails with "failed to establish an encrypted
+#     connection".
+#   - target_host: SyncIQ data goes to this address. Default is the
+#     target site's API host, which is often a management IP - pass the
+#     target's replication SmartConnect name / pool IP instead.
 #   - source_cluster (and its nested source_network) is OPTIONAL - a
 #     policy can be created with no network pool/subnet restriction at
 #     all, which is why network_pool/network_subnet below are optional
@@ -78,6 +84,12 @@
 #                     pool configured; skipped entirely - no network
 #                     restriction - if zero or more than one exist)
 #   rpo_alert_minutes positive integer, optional
+#   target_host       SyncIQ address of the target cluster (default: the
+#                     target site's API host). Use the replication pool's
+#                     SmartConnect name or IP, e.g. isi-tec-repl-service.inwi.lan
+#   target_certificate name of the TARGET cluster's certificate in the
+#                     SOURCE cluster's SyncIQ peer store - needed when
+#                     encryption is required, e.g. ISI-SRVC-2
 #   state             present | absent (default: present). absent removes
 #                     ONLY the SyncIQ policy - it does not delete the
 #                     mirrored target export/share/quota, since those may
@@ -131,7 +143,7 @@
       ansible.builtin.import_role:
         name: input_resolver
       vars:
-        input_keys: ['source_site', 'target_site', 'share_path', 'smb_share_name', 'quota_gb', 'target_path', 'policy_name', 'schedule', 'action', 'network_pool', 'network_subnet', 'rpo_alert_minutes', 'state', 'access_zone', 'dry_run']
+        input_keys: ['source_site', 'target_site', 'share_path', 'smb_share_name', 'quota_gb', 'target_path', 'policy_name', 'schedule', 'action', 'network_pool', 'network_subnet', 'rpo_alert_minutes', 'state', 'access_zone', 'dry_run', 'target_host', 'target_certificate']
 
     - name: Assert required extra_vars are present and valid
       ansible.builtin.assert:
@@ -242,6 +254,8 @@
       ansible.builtin.set_fact:
         _target_path: "{{ (inp.target_path | default('') | string | trim) or _share_path }}"
         _policy_name: "{{ (inp.policy_name | default('') | string | trim) or ((_share_path | regex_replace('/+$', '')).split('/') | last ~ '_replication') }}"
+        _sync_target: "{{ (inp.target_host | default('') | string | trim) or target_site_obj.onefs_host }}"
+        _target_cert: "{{ inp.target_certificate | default('') | string | trim }}"
 
     - name: Validate the source and target paths
       ansible.builtin.assert:
@@ -416,6 +430,36 @@
         ('not found' not in (target_quota.msg | default('') | lower))
       when: (_quota_given | bool)
 
+    # target_certificate is a NAME in the SOURCE cluster's SyncIQ peer store
+    # (isi sync certificates peer list). Check it here, so a typo shows up
+    # in the dry run with the valid names - the module's own error is only
+    # "Please provide a valid certificate." and only on a live run.
+    - name: "[source] Read the SyncIQ peer certificates (target_certificate given)"
+      dellemc.powerscale.info:
+        onefs_host: "{{ source_site_obj.onefs_host }}"
+        port_no: "{{ source_site_obj.port_no | default(8080) }}"
+        verify_ssl: "{{ source_site_obj.verify_ssl | default(false) }}"
+        api_user: "{{ source_site_obj.api_user }}"
+        api_password: "{{ source_site_obj.api_password }}"
+        gather_subset:
+          - synciq_target_cluster_certificates
+      register: source_peer_certs
+      when: _target_cert | length > 0 and _state == 'present'
+
+    - name: "[source] Check the target certificate name exists"
+      ansible.builtin.assert:
+        that:
+          - _target_cert in _peer_cert_names
+        fail_msg: >-
+          target_certificate '{{ _target_cert }}' is not in the SyncIQ peer
+          certificate store of {{ source_site_obj.onefs_host }}. Names there:
+          {{ _peer_cert_names | join(', ') if _peer_cert_names else 'none' }}.
+          Check with: isi sync certificates peer list
+        quiet: true
+      vars:
+        _peer_cert_names: "{{ source_peer_certs.SynciqTargetClusterCertificate | default([]) | map(attribute='name') | list }}"
+      when: _target_cert | length > 0 and _state == 'present'
+
     - name: "[policy] Check whether this policy already exists"
       dellemc.powerscale.synciqpolicy:
         onefs_host: "{{ source_site_obj.onefs_host }}"
@@ -454,7 +498,8 @@
                                else ('Quota on ' ~ t ~ ': already exists - left as-is')] -%}
             {%- endif -%}
             {%- set ns.l = ns.l + [("SyncIQ policy '" ~ _policy_name ~ "': " ~ ('already exists - ensure settings' if p else 'CREATE')
-                             ~ ' | ' ~ source_site_obj.onefs_host ~ ':' ~ _share_path ~ ' -> ' ~ t
+                             ~ ' | ' ~ source_site_obj.onefs_host ~ ':' ~ _share_path ~ ' -> ' ~ _sync_target ~ ':' ~ _target_path
+                             ~ ' | certificate ' ~ (_target_cert or 'none (fails if encryption is required)')
                              ~ ' | action ' ~ _action
                              ~ ' | ' ~ (('schedule "' ~ _schedule ~ '"') if (_schedule_given | bool) else 'manual (no schedule)')
                              ~ ' | network ' ~ ((_network_pool ~ '/' ~ _network_subnet) if (_network_resolved | bool) else 'any'))] -%}
@@ -580,7 +625,8 @@
               {{ {'source_root_path': _share_path}
                  | combine({'source_network': {'pool': _network_pool, 'subnet': _network_subnet}} if (_network_resolved | bool) else {}) }}
             target_cluster: >-
-              {{ {'target_host': target_site_obj.onefs_host, 'target_path': _target_path}
+              {{ {'target_host': _sync_target, 'target_path': _target_path}
+                 | combine({'target_certificate_name': _target_cert} if (_target_cert | length > 0) else {})
                  | combine({'password': target_site_obj.synciq_password}
                            if (target_site_obj.synciq_password | default('') | string | length > 0) else {}) }}
             run_job: "{{ 'on-schedule' if (_schedule_given | bool) else 'manual' }}"
@@ -593,7 +639,7 @@
         - name: "[policy] Result"
           ansible.builtin.debug:
             msg: >-
-              Policy '{{ _policy_name }}' ({{ _share_path }} -> {{ target_site_obj.onefs_host }}:{{ _target_path }}) -
+              Policy '{{ _policy_name }}' ({{ _share_path }} -> {{ _sync_target }}:{{ _target_path }}) -
               {{ 'changed' if policy_change.changed else 'already in desired state, no change' }}.
 
       rescue:

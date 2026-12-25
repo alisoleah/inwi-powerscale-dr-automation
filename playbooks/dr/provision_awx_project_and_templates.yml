@@ -250,7 +250,7 @@
           Creates ONE share (directory, optional quota, NFS export and/or SMB share) from extra vars; protocol: nfs, smb or "nfs, smb".
           Launch: edit the pre-filled extra vars (no Survey). dry_run: true only prints the plan - set false to create. Replace every CHANGE_ME.
           Lists are comma-separated; empty lists are skipped. NFS: at least one client across nfs_clients / nfs_read_only_clients / nfs_read_write_clients / nfs_root_clients. SMB: at least one "type:name" (user|group|wellknown) across smb_full_control / smb_write / smb_read; use smb_provider_type ads for DOMAIN\name.
-          Optional DR (live runs only): set dr_site (plus dr_target_path, dr_schedule e.g. "every 4 hours", dr_policy_name, dr_rpo_alert_minutes) to also create a SyncIQ policy and mirror the share on the DR cluster.
+          Optional DR (live runs only): set dr_site (plus dr_target_path, dr_schedule e.g. "every 4 hours", dr_policy_name, dr_rpo_alert_minutes; with SyncIQ encryption also dr_target_host, dr_target_certificate, dr_network_pool, dr_network_subnet) to also create a SyncIQ policy and mirror the share on the DR cluster.
           Example extra_vars:
           {"dry_run": false, "primary_site": "site_a", "share_name": "finance_data", "share_path": "/ifs/data/finance", "protocol": "nfs, smb", "quota_gb": 500, "nfs_clients": "10.10.0.0/16", "smb_write": "group:INWI\\finance_team", "smb_read": "wellknown:Everyone", "smb_provider_type": "ads", "dr_site": "site_b", "dr_schedule": "every 4 hours"}
         organization: "{{ awx_organization }}"
@@ -286,6 +286,10 @@
           dr_policy_name: ""
           dr_schedule: ""
           dr_rpo_alert_minutes: ""
+          dr_target_host: ""
+          dr_target_certificate: ""
+          dr_network_pool: ""
+          dr_network_subnet: ""
         credentials: >-
           {{ ([site_a_credential_name, site_b_credential_name] if attach_site_credentials else [])
              + ([synciq_credential_name] if (synciq_credential_name | default('') | length > 0) else []) }}
@@ -298,7 +302,7 @@
           Creates ONE NFS share (directory, optional quota, NFS export) from extra vars.
           Launch: edit the pre-filled extra vars (no Survey). dry_run: true only prints the plan - set false to create. Replace every CHANGE_ME.
           Lists are comma-separated; empty lists are skipped. NFS: at least one client across nfs_clients / nfs_read_only_clients / nfs_read_write_clients / nfs_root_clients. SMB: at least one "type:name" (user|group|wellknown) across smb_full_control / smb_write / smb_read; use smb_provider_type ads for DOMAIN\name.
-          Optional DR (live runs only): set dr_site (plus dr_target_path, dr_schedule e.g. "every 4 hours", dr_policy_name, dr_rpo_alert_minutes) to also create a SyncIQ policy and mirror the share on the DR cluster.
+          Optional DR (live runs only): set dr_site (plus dr_target_path, dr_schedule e.g. "every 4 hours", dr_policy_name, dr_rpo_alert_minutes; with SyncIQ encryption also dr_target_host, dr_target_certificate, dr_network_pool, dr_network_subnet) to also create a SyncIQ policy and mirror the share on the DR cluster.
           Example extra_vars:
           {"dry_run": false, "primary_site": "site_a", "share_name": "finance_nfs", "share_path": "/ifs/data/finance", "protocol": "nfs", "quota_gb": 500, "nfs_clients": "10.10.0.0/16, 10.20.0.5", "nfs_read_only_clients": "10.30.0.0/24", "nfs_root_clients": "10.10.0.10"}
         organization: "{{ awx_organization }}"
@@ -330,6 +334,10 @@
           dr_policy_name: ""
           dr_schedule: ""
           dr_rpo_alert_minutes: ""
+          dr_target_host: ""
+          dr_target_certificate: ""
+          dr_network_pool: ""
+          dr_network_subnet: ""
         credentials: >-
           {{ ([site_a_credential_name, site_b_credential_name] if attach_site_credentials else [])
              + ([synciq_credential_name] if (synciq_credential_name | default('') | length > 0) else []) }}
@@ -342,7 +350,7 @@
           Creates ONE SMB share (directory, optional quota, SMB share + permissions) from extra vars.
           Launch: edit the pre-filled extra vars (no Survey). dry_run: true only prints the plan - set false to create. Replace every CHANGE_ME.
           Lists are comma-separated; empty lists are skipped. NFS: at least one client across nfs_clients / nfs_read_only_clients / nfs_read_write_clients / nfs_root_clients. SMB: at least one "type:name" (user|group|wellknown) across smb_full_control / smb_write / smb_read; use smb_provider_type ads for DOMAIN\name.
-          Optional DR (live runs only): set dr_site (plus dr_target_path, dr_schedule e.g. "every 4 hours", dr_policy_name, dr_rpo_alert_minutes) to also create a SyncIQ policy and mirror the share on the DR cluster.
+          Optional DR (live runs only): set dr_site (plus dr_target_path, dr_schedule e.g. "every 4 hours", dr_policy_name, dr_rpo_alert_minutes; with SyncIQ encryption also dr_target_host, dr_target_certificate, dr_network_pool, dr_network_subnet) to also create a SyncIQ policy and mirror the share on the DR cluster.
           Example extra_vars:
           {"dry_run": false, "primary_site": "site_a", "share_name": "hr_docs", "share_path": "/ifs/data/hr", "protocol": "smb", "quota_gb": 100, "smb_full_control": "group:INWI\\hr_admins", "smb_write": "group:INWI\\hr_team", "smb_read": "wellknown:Everyone", "smb_provider_type": "ads"}
         organization: "{{ awx_organization }}"
@@ -374,6 +382,10 @@
           dr_policy_name: ""
           dr_schedule: ""
           dr_rpo_alert_minutes: ""
+          dr_target_host: ""
+          dr_target_certificate: ""
+          dr_network_pool: ""
+          dr_network_subnet: ""
         credentials: >-
           {{ ([site_a_credential_name, site_b_credential_name] if attach_site_credentials else [])
              + ([synciq_credential_name] if (synciq_credential_name | default('') | length > 0) else []) }}
@@ -386,7 +398,7 @@
           Creates ONE mixed share (directory, optional quota, NFS export AND SMB share) from extra vars.
           Launch: edit the pre-filled extra vars (no Survey). dry_run: true only prints the plan - set false to create. Replace every CHANGE_ME.
           Lists are comma-separated; empty lists are skipped. NFS: at least one client across nfs_clients / nfs_read_only_clients / nfs_read_write_clients / nfs_root_clients. SMB: at least one "type:name" (user|group|wellknown) across smb_full_control / smb_write / smb_read; use smb_provider_type ads for DOMAIN\name.
-          Optional DR (live runs only): set dr_site (plus dr_target_path, dr_schedule e.g. "every 4 hours", dr_policy_name, dr_rpo_alert_minutes) to also create a SyncIQ policy and mirror the share on the DR cluster.
+          Optional DR (live runs only): set dr_site (plus dr_target_path, dr_schedule e.g. "every 4 hours", dr_policy_name, dr_rpo_alert_minutes; with SyncIQ encryption also dr_target_host, dr_target_certificate, dr_network_pool, dr_network_subnet) to also create a SyncIQ policy and mirror the share on the DR cluster.
           Example extra_vars:
           {"dry_run": false, "primary_site": "site_a", "share_name": "finance_data", "share_path": "/ifs/data/finance", "protocol": "nfs, smb", "quota_gb": 500, "nfs_clients": "10.10.0.0/16", "smb_write": "group:INWI\\finance_team", "smb_read": "wellknown:Everyone", "smb_provider_type": "ads", "dr_site": "site_b", "dr_schedule": "every 4 hours"}
         organization: "{{ awx_organization }}"
@@ -422,6 +434,10 @@
           dr_policy_name: ""
           dr_schedule: ""
           dr_rpo_alert_minutes: ""
+          dr_target_host: ""
+          dr_target_certificate: ""
+          dr_network_pool: ""
+          dr_network_subnet: ""
         credentials: >-
           {{ ([site_a_credential_name, site_b_credential_name] if attach_site_credentials else [])
              + ([synciq_credential_name] if (synciq_credential_name | default('') | length > 0) else []) }}
@@ -710,6 +726,8 @@
           {"source_site": "site_a", "target_site": "site_b", "smb_share_name": "hr_docs"}
           Example extra_vars (mixed + quota):
           {"source_site": "site_a", "target_site": "site_b", "share_path": "/ifs/data/finance", "smb_share_name": "finance_data", "quota_gb": 500, "schedule": "every 1 days at 22:00", "rpo_alert_minutes": 60}
+          Example extra_vars (encrypted SyncIQ over the replication pool):
+          {"source_site": "site_a", "target_site": "site_b", "share_path": "/ifs/data/finance", "network_subnet": "Data_Subnet", "network_pool": "Repl-Pool", "target_host": "isi-tec-repl-service.inwi.lan", "target_certificate": "ISI-SRVC-2", "dry_run": "false"}
           schedule: OneFS format ("every 4 hours", "every 1 days at 22:00"); blank = manual policy
         organization: "{{ awx_organization }}"
         project: "{{ awx_project_name }}"
@@ -808,6 +826,22 @@
               required: false
             - question_name: "Network subnet (optional)"
               variable: "network_subnet"
+              type: "text"
+              required: false
+            - question_name: "SyncIQ target address (optional)"
+              question_description: >-
+                Where SyncIQ sends the data: the target's replication
+                SmartConnect name or pool IP, e.g. isi-tec-repl-service.inwi.lan.
+                Blank = the target site's API host.
+              variable: "target_host"
+              type: "text"
+              required: false
+            - question_name: "Target certificate (needed with encryption)"
+              question_description: >-
+                Name of the TARGET cluster's certificate in the SOURCE
+                cluster's SyncIQ peer store (isi sync certificates peer list),
+                e.g. ISI-SRVC-2. Required when SyncIQ Encryption Required = Yes.
+              variable: "target_certificate"
               type: "text"
               required: false
             - question_name: "RPO alert, minutes (optional)"
