@@ -8,9 +8,25 @@
 #   job_wait     sync_report    - latest report on job_site must be "finished"
 #                writes_enabled - job_site's target-side view of job_policy
 #                                 must reach failover_failback_state writes_enabled
-#                mirror_created - policy <job_policy>_mirror must exist on mirror_site
+#                mirror_created - policy <job_policy>_mirror must exist and be
+#                                 enabled on mirror_site
 #   mirror_site  (job_wait=mirror_created) site key where the mirror appears
 #   dr_job_timeout_minutes (default 60; blank = 60)
+#
+# Why reports are compared before/after: right after a job is started,
+# /sync/jobs/<policy> can still answer 404 (not registered yet), which looks
+# the same as "finished", and the latest report is then the one from an
+# EARLIER job. Trusting it let a failback go on without copying the DR
+# changes back. So sync and resync_prep only count as done when a report
+# that did not exist before the start is finished.
+
+- name: "[{{ job_site }}] Note the existing reports of {{ job_policy }}"
+  ansible.builtin.uri:
+    url: "{{ _dr_api[job_site].base }}/platform/1/sync/reports?policy_name={{ job_policy | urlencode }}&reports_per_policy=10"
+    headers: "{{ _dr_api[job_site].headers }}"
+    validate_certs: "{{ _dr_api[job_site].validate_certs }}"
+  register: _dr_reports_before
+  when: (job_action | default('')) != 'allow_write'
 
 - name: "[{{ job_site }}] Start SyncIQ {{ job_action | default('sync', true) }} job for {{ job_policy }}"
   ansible.builtin.uri:
@@ -23,6 +39,10 @@
     status_code: [200, 201]
   register: _dr_job_start
   changed_when: true
+  # "The job is currently running": OneFS is still closing the previous job
+  until: _dr_job_start is succeeded or 'currently running' not in (_dr_job_start.json | default('') | string)
+  retries: 6
+  delay: 10
 
 - name: "[{{ job_site }}] Wait for the {{ job_action | default('sync', true) }} job on {{ job_policy }} to finish"
   ansible.builtin.uri:
@@ -35,23 +55,33 @@
   retries: "{{ (inp.dr_job_timeout_minutes | default(60, true) | int) * 6 }}"
   delay: 10
 
-- name: "[{{ job_site }}] Check sync report for {{ job_policy }}"
-  when: job_wait == 'sync_report'
-  block:
-    - name: "[{{ job_site }}] Read latest report for {{ job_policy }}"
-      ansible.builtin.uri:
-        url: "{{ _dr_api[job_site].base }}/platform/1/sync/reports?policy_name={{ job_policy | urlencode }}&sort=start_time&dir=DESC&limit=1"
-        headers: "{{ _dr_api[job_site].headers }}"
-        validate_certs: "{{ _dr_api[job_site].validate_certs }}"
-      register: _dr_report
-
-    - name: "[{{ job_site }}] Fail if the sync of {{ job_policy }} did not finish"
-      ansible.builtin.fail:
-        msg: >-
-          SyncIQ job for {{ job_policy }} on {{ job_site }} ended in state
-          '{{ (_dr_report.json.reports | default([{}]))[0].state | default('unknown') }}':
-          {{ (_dr_report.json.reports | default([{}]))[0].errors | default([]) | join('; ') }}
-      when: ((_dr_report.json.reports | default([{}]))[0].state | default('')) != 'finished'
+- name: "[{{ job_site }}] Wait for the new {{ job_action | default('sync', true) }} report of {{ job_policy }}"
+  ansible.builtin.uri:
+    url: "{{ _dr_api[job_site].base }}/platform/1/sync/reports?policy_name={{ job_policy | urlencode }}&reports_per_policy=10"
+    headers: "{{ _dr_api[job_site].headers }}"
+    validate_certs: "{{ _dr_api[job_site].validate_certs }}"
+  register: _dr_report
+  vars:
+    # "action:state" of every report created since the start. resync_prep
+    # runs in phases with one report each; the last is resync_prep_finalize.
+    _final_action: "{{ 'resync_prep_finalize' if (job_action | default('')) == 'resync_prep' else 'run' }}"
+    _new_reports: >-
+      {%- set old = namespace(k=[]) -%}
+      {%- for r in _dr_reports_before.json.reports | default([]) -%}
+        {%- set old.k = old.k + [r.id ~ '@' ~ r.start_time] -%}
+      {%- endfor -%}
+      {%- set new = namespace(s=[]) -%}
+      {%- for r in _dr_report.json.reports | default([]) if (r.id ~ '@' ~ r.start_time) not in old.k -%}
+        {%- set new.s = new.s + [(r.action | default('')) ~ ':' ~ r.state] -%}
+      {%- endfor -%}
+      {{ new.s | join(',') }}
+    _job_failed: "{{ _new_reports is search(':(failed|canceled|needs_attention|skipped)') }}"
+    _job_done: "{{ (_final_action ~ ':finished') in (_new_reports | trim | split(',')) }}"
+  until: (_job_failed | bool) or (_job_done | bool)
+  retries: "{{ (inp.dr_job_timeout_minutes | default(60, true) | int) * 6 }}"
+  delay: 10
+  failed_when: _dr_report.status != 200 or (_job_failed | bool) or not (_job_done | bool)
+  when: (job_action | default('')) != 'allow_write'
 
 - name: "[{{ job_site }}] Wait until writes are enabled for {{ job_policy }}"
   ansible.builtin.uri:
@@ -71,7 +101,9 @@
     validate_certs: "{{ _dr_api[mirror_site].validate_certs }}"
     status_code: [200, 404]
   register: _dr_mirror
-  until: _dr_mirror.status == 200
+  # after an earlier failback the mirror already exists, disabled; this
+  # resync_prep enables it
+  until: _dr_mirror.status == 200 and (_dr_mirror.json.policies[0].enabled | bool)
   retries: 30
   delay: 10
   when: job_wait == 'mirror_created'
